@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>公平學習版 - 單字冒險</title>
+    <style>
+        :root { 
+            --primary: #FF8C94; --secondary: #B2E2F2; --success: #A5D6A7; --error: #EF9A9A; --bg: #FFF9E3; 
+        }
+        body { 
+            font-family: 'Arial Rounded MT Bold', 'Helvetica', sans-serif; 
+            background: var(--bg); display: flex; justify-content: center; align-items: center; 
+            height: 100vh; margin: 0; overflow: hidden; -webkit-user-select: none;
+        }
+        #game-container { 
+            background: white; padding: 20px; border-radius: 30px; border: 4px solid #FFD966; 
+            text-align: center; width: 320px; box-shadow: 0 8px 0 #FFD966; position: relative; 
+        }
+        .status-bar { display: flex; justify-content: space-between; font-weight: bold; margin-bottom: 10px; color: #555; }
+        #timer-bg { width: 100%; height: 12px; background: #eee; border-radius: 10px; margin-bottom: 15px; overflow: hidden; }
+        #timer-bar { width: 100%; height: 100%; background: linear-gradient(90deg, #FFD966, #FFA500); transition: width 0.1s linear; }
+        
+        #image-container { 
+            width: 160px; height: 160px; margin: 10px auto; background: #F0F8FF; border-radius: 25px; 
+            border: 4px dashed var(--secondary); display: flex; justify-content: center; align-items: center; 
+            cursor: pointer; font-size: 100px;
+        }
+        
+        #options { display: grid; grid-template-columns: 1fr; gap: 10px; }
+        .btn { 
+            background: var(--secondary); border: none; padding: 15px; border-radius: 15px; 
+            font-size: 22px; font-weight: bold; box-shadow: 0 5px 0 #89CFF0; color: #444; cursor: pointer; transition: 0.1s;
+        }
+        .btn:active { transform: translateY(3px); box-shadow: 0 2px 0 #89CFF0; }
+        .correct { background: var(--success) !important; box-shadow: 0 5px 0 #81C784 !important; color: white; }
+        .wrong { background: var(--error) !important; box-shadow: 0 5px 0 #E57373 !important; color: white; }
+        
+        #modal { 
+            display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; 
+            background: rgba(255,255,255,0.98); border-radius: 26px; z-index: 100; 
+            flex-direction: column; justify-content: center; align-items: center; 
+        }
+        #next-btn { 
+            padding: 15px 30px; font-size: 20px; border-radius: 20px; background: #FFD966; 
+            border: none; font-weight: bold; cursor: pointer; box-shadow: 0 5px 0 #DBB026;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div class="status-bar">
+        <span id="level-txt">Level 1/10</span>
+        <span id="score-txt">🌟 0</span>
+    </div>
+    <div id="timer-bg"><div id="timer-bar"></div></div>
+    
+    <div id="image-container" onclick="repeatWord()">❓</div>
+    <div style="font-size: 14px; color: #888; margin-bottom: 10px;">🔊 點擊圖標聽單字</div>
+    
+    <div id="options"></div>
+
+    <div id="modal">
+        <h1 id="modal-icon" style="font-size: 60px; margin: 0;">🏆</h1>
+        <h2 id="modal-title">太棒了！</h2>
+        <p id="final-score" style="font-size: 18px; font-weight: bold; margin-bottom: 20px;"></p>
+        <button id="next-btn" onclick="initGame()">下一輪開始</button>
+    </div>
+</div>
+
+<script>
+const library = [
+    { w: "ant", e: "🐜" }, { w: "apple", e: "🍎" }, { w: "alligator", e: "🐊" },
+    { w: "banana", e: "🍌" }, { w: "bear", e: "🐻" }, { w: "bird", e: "🐦" },
+    { w: "cake", e: "🎂" }, { w: "cat", e: "🐱" }, { w: "cup", e: "☕" },
+    { w: "dog", e: "🐶" }, { w: "duck", e: "🦆" }, { w: "desk", e: "🟫" },
+    { w: "elephant", e: "🐘" }, { w: "egg", e: "🥚" }, { w: "elf", e: "🧝" },
+    { w: "fan", e: "🪭" }, { w: "fish", e: "🐟" }, { w: "frog", e: "🐸" },
+    { w: "girl", e: "👧" }, { w: "goat", e: "🐐" }, { w: "game", e: "🎮" },
+    { w: "hat", e: "👒" }, { w: "hen", e: "🐔" }, { w: "hand", e: "✋" },
+    { w: "ink", e: "✒️" }, { w: "insect", e: "🪲" }, { w: "igloo", e: "❄️" },
+    { w: "jam", e: "🥫" }, { w: "jet", e: "✈️" }, { w: "jacket", e: "🧥" },
+    { w: "key", e: "🔑" }, { w: "kite", e: "🪁" }, { w: "king", e: "👑" },
+    { w: "leg", e: "🦵" }, { w: "lion", e: "🦁" }, { w: "lamp", e: "💡" },
+    { w: "milk", e: "🥛" }, { w: "monkey", e: "🐒" }
+];
+
+// --- 核心改進：洗牌池變數 ---
+let masterPool = []; // 尚未考過的單字池
+let gameQuestions = [];
+let currentLevel = 0, score = 0, timeLeft = 100, timerInterval;
+
+function shuffle(array) {
+    for (let i = array.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [array[i], array[j]] = [array[j], array[i]];
+    }
+    return array;
+}
+
+function getNextTenQuestions() {
+    // 如果大池子裡的字不夠 10 個，就重新裝滿並洗牌
+    if (masterPool.length < 10) {
+        masterPool = shuffle([...library]);
+    }
+    // 從大池子裡拿出前 10 個
+    return masterPool.splice(0, 10);
+}
+
+function speak(t) {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(t);
+    u.lang = 'en-US';
+    u.rate = 0.8;
+    window.speechSynthesis.speak(u);
+}
+
+function initGame() {
+    document.getElementById('modal').style.display = 'none';
+    currentLevel = 0; score = 0;
+    document.getElementById('score-txt').innerText = `🌟 ${score}`;
+    
+    // 從保證不重複的池子裡拿題
+    gameQuestions = getNextTenQuestions();
+    
+    showQuestion();
+    startTimer();
+}
+
+function showQuestion() {
+    const data = gameQuestions[currentLevel];
+    document.getElementById('level-txt').innerText = `Level ${currentLevel + 1}/10`;
+    document.getElementById('image-container').innerText = data.e;
+    
+    // 生成選項（這部分依然隨機，確保干擾項多變）
+    let options = [data.w];
+    while(options.length < 3) {
+        let randomW = library[Math.floor(Math.random() * library.length)].w;
+        if(!options.includes(randomW)) options.push(randomW);
+    }
+    shuffle(options);
+
+    const container = document.getElementById('options');
+    container.innerHTML = '';
+    options.forEach(opt => {
+        const b = document.createElement('button');
+        b.innerText = opt;
+        b.className = 'btn';
+        b.onclick = () => checkAnswer(b, opt, data.w);
+        container.appendChild(b);
+    });
+    speak(data.w);
+}
+
+function checkAnswer(btn, selected, correct) {
+    if(selected === correct) {
+        btn.classList.add('correct');
+        score += 10;
+        document.getElementById('score-txt').innerText = `🌟 ${score}`;
+        Array.from(document.getElementsByClassName('btn')).forEach(b => b.style.pointerEvents = 'none');
+        setTimeout(() => {
+            if(currentLevel < 9) {
+                currentLevel++; timeLeft = 100; showQuestion();
+            } else { showEnd(true); }
+        }, 800);
+    } else {
+        btn.classList.add('wrong');
+        speak(selected);
+    }
+}
+
+function startTimer() {
+    clearInterval(timerInterval);
+    timerInterval = setInterval(() => {
+        timeLeft -= 1.2;
+        document.getElementById('timer-bar').style.width = timeLeft + "%";
+        if (timeLeft <= 0) { clearInterval(timerInterval); showEnd(false); }
+    }, 100);
+}
+
+function showEnd(win) {
+    clearInterval(timerInterval);
+    const modal = document.getElementById('modal');
+    modal.style.display = 'flex';
+    document.getElementById('modal-title').innerText = win ? "太棒了！這一輪完成" : "時間到囉！";
+    document.getElementById('modal-icon').innerText = win ? "🏆" : "⏰";
+    document.getElementById('final-score').innerText = `目前池子剩餘單字：${masterPool.length}`;
+    speak(win ? "Good job!" : "Keep going!");
+}
+
+function repeatWord() {
+    speak(gameQuestions[currentLevel].w);
+}
+
+// 第一次啟動需要先填滿大池子
+masterPool = shuffle([...library]);
+initGame();
+</script>
+</body>
+</html>
